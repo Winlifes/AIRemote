@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Opt-in access to conversations in the desktop's original stdio app-server.
 
-Launched only via Codex's CODEX_CLI_PATH override. Native initialization, all
-notifications and approvals pass through unchanged. This never resumes a chat,
-initializes another client, or opens a Codex private control socket.
+Launched via Codex's CODEX_CLI_PATH override. The launcher execs the bundled CLI
+at the PID started by Codex Desktop. A child relays stdio without becoming an
+ancestor of the native tools. Initialization, notifications and approvals pass
+through unchanged.
 """
 import argparse
+from contextlib import ExitStack
 import hashlib
 import hmac
 import json
@@ -248,10 +250,9 @@ class GoalOwnerClient:
 
 
 class StdioGoalProxy:
-    def __init__(self, command, directory, token, input_stream=None, output_stream=None):
-        self.command, self.directory, self.token = command, Path(directory), token
-        self.input = input_stream or sys.stdin.buffer
-        self.output = output_stream or sys.stdout.buffer
+    def __init__(self, directory, token, server_input, server_output):
+        self.directory, self.token = directory, token
+        self.server_input, self.server_output = server_input, server_output
         self.pending = {}
         self.lock = threading.Lock()
         self.write_lock = threading.Lock()
@@ -264,10 +265,10 @@ class StdioGoalProxy:
 
     def send(self, packet):
         with self.write_lock:
-            if self.closed.is_set():
+            if self.closed.is_set() or self.server_input.closed:
                 raise ConnectionError('Original Codex app-server has exited')
-            self.process.stdin.write(packet)
-            self.process.stdin.flush()
+            self.server_input.write(packet)
+            self.server_input.flush()
 
     def rpc(self, method, params, timeout=10):
         request_id = self.prefix + uuid.uuid4().hex
@@ -293,7 +294,7 @@ class StdioGoalProxy:
 
     def native_input(self):
         try:
-            for line in self.input:
+            for line in sys.stdin.buffer:
                 try:
                     value = json.loads(line)
                     if isinstance(value, dict) and value.get('method') == 'initialize':
@@ -307,13 +308,13 @@ class StdioGoalProxy:
             self.input_closed_at = time.monotonic()
             with self.write_lock:
                 try:
-                    self.process.stdin.close()
+                    self.server_input.close()
                 except OSError:
                     pass
 
     def native_output(self):
         try:
-            for line in self.process.stdout:
+            for line in self.server_output:
                 value = None
                 try:
                     value = json.loads(line)
@@ -331,8 +332,8 @@ class StdioGoalProxy:
                     if (self.native_initialize_id is not None and request_id == self.native_initialize_id
                             and 'error' not in value and isinstance(value.get('result'), dict)):
                         self.native_initialize_ok = True
-                self.output.write(line)
-                self.output.flush()
+                sys.stdout.buffer.write(line)
+                sys.stdout.buffer.flush()
                 # Codex Desktop starts regular RPCs after initialize succeeds;
                 # unlike the SDK, it does not send an initialized notification.
                 # Observe the native response, forward it, then allow Goal RPCs.
@@ -479,11 +480,8 @@ class StdioGoalProxy:
         name = 's' + secrets.token_hex(6)
         socket_path = self.directory / (name + '.sock')
         registry = self.directory / (name + '.json')
-        self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None, bufsize=65536)
-        def stop(signum, _frame):
+        def stop(_signum, _frame):
             self.closed.set()
-            if self.process.poll() is None:
-                self.process.send_signal(signum)
         old_signals = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGINT)}
         listener = socket.socket(socket.AF_UNIX)
         try:
@@ -502,25 +500,59 @@ class StdioGoalProxy:
                 except socket.timeout:
                     continue
                 threading.Thread(target=self.handle, args=(connection,), daemon=True).start()
-            return self.process.wait(timeout=10)
         finally:
             for sig, handler in old_signals.items():
                 signal.signal(sig, handler)
             self.closed.set()
             listener.close()
             registry.unlink(missing_ok=True); socket_path.unlink(missing_ok=True)
-            if self.process.poll() is None:
-                self.process.terminate()
-                try:
-                    self.process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    self.process.kill(); self.process.wait()
+
+
+def exec_with_relay(command, environment, config_path):
+    with ExitStack() as descriptors:
+        request_read, request_write = os.pipe()
+        for fd in (request_read, request_write):
+            descriptors.callback(os.close, fd)
+        reply_read, reply_write = os.pipe()
+        for fd in (reply_read, reply_write):
+            descriptors.callback(os.close, fd)
+        relay = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), '--config', str(config_path),
+             '--relay-fds', str(request_write), str(reply_read)],
+            pass_fds=(request_write, reply_read),
+        )
+        try:
+            os.dup2(request_read, 0)
+            os.dup2(reply_write, 1)
+            # Keep the native app-server directly underneath its desktop
+            # launcher, including for macOS tool peer authentication.
+            os.execve(command[0], command, environment)
+        except OSError:
+            relay.terminate()
+            relay.wait()
+            raise
+
+
+def serve_relay(directory, token, descriptors):
+    server_input = os.fdopen(descriptors[0], 'wb', buffering=65536)
+    server_output = os.fdopen(descriptors[1], 'rb', buffering=65536)
+    StdioGoalProxy(directory, token, server_input, server_output).run()
+    # Desktop can close or kill the app-server with stdin still open. The
+    # forwarding thread may then be blocked in a buffered read from Desktop.
+    os._exit(0)
 
 
 def serve_stdio(args):
     config_path = private_path(args.config)
     config = json.loads(config_path.read_text())
+    if args.relay_fds is not None:
+        return serve_relay(config_path.parent, config['token'], args.relay_fds)
     command = [config['executable']] + args.arguments
+    environment = os.environ.copy()
+    launcher = str(config_path.with_name('codex'))
+    for key in ('CODEX_CLI_PATH', 'CODEX_APP_RUNTIME_CLI_PATH'):
+        if environment.get(key) == launcher:
+            environment[key] = command[0]
     # CLI version checks and schema/daemon tooling retain their normal behavior.
     actual_server = 'app-server' in args.arguments and not any(arg in args.arguments for arg in
         ('--help', '-h', '--print-startup-config', 'help', 'generate-json-schema', 'generate-ts', 'daemon', 'proxy'))
@@ -529,14 +561,15 @@ def serve_stdio(args):
             actual_server = False
         elif arg.startswith('--listen=') and arg != '--listen=stdio://':
             actual_server = False
-    if not actual_server:
-        os.execv(command[0], command)
-    return StdioGoalProxy(command, config_path.parent, config['token']).run()
+    if actual_server:
+        return exec_with_relay(command, environment, config_path)
+    os.execve(command[0], command, environment)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
+    parser.add_argument('--relay-fds', type=int, nargs=2, help=argparse.SUPPRESS)
     parser.add_argument('arguments', nargs=argparse.REMAINDER)
     arguments = parser.parse_args()
     if arguments.arguments[:1] == ['--']:

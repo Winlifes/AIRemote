@@ -140,13 +140,10 @@ jobs:
           cd dist
           sha256sum AIRemote-android.apk AIRemote-macos.zip AIRemote-windows.zip AIRemote-server.tar.gz ANDROID-SIGNING.txt > SHA256SUMS
           cat > release-notes.md <<'NOTES'
-          ## 手机端对话页
+          ## Mac 上的 Codex 浏览器控制
 
-          - 标题、项目和运行状态收进紧凑的顶部栏。文件可以一键打开，刷新和目标管理可从「对话选项」进入。
-          - 同一轮的进度消息收进「执行过程」，点开可以查看原文。回复底部显示处理时长。
-          - 向上翻历史时保留阅读位置。有新回复或已有回复更新时，可以点击「有更新 · 回到最新」查看。
-          - 代码块支持横向滑动和单独复制。旧指令可放回输入框，已有草稿会保留。
-          - App 和手机网页使用相同的对话操作。短对话从顶部开始，长对话打开时定位到最新消息。
+          - 修复通过 AIRemote 连接通道启动 Codex 时，浏览器工具因原生进程校验失败而无法连接的问题。
+          - 更新 Mac 版 AIRemote 后，点击「重启 Codex」加载修复。原对话续聊、指令队列和目标控制继续通过原桌面进程工作。
 
           ## 安装与升级
 

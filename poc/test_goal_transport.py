@@ -20,7 +20,7 @@ OTHER = '22222222-2222-4222-8222-222222222222'
 STORED = '33333333-3333-4333-8333-333333333333'
 PROXY = Path(__file__).with_name('goal_transport.py')
 FAKE = '''
-import json,sys
+import json,os,sys
 goal=None
 running=False
 loaded={'11111111-1111-4111-8111-111111111111'}
@@ -63,6 +63,12 @@ for line in sys.stdin:
         send({'method':'native-notification','params':{'text':'原样保留'}})
         send({'id':'native-approval','method':'item/commandExecution/requestApproval','params':{'command':'fixture-only'}})
         send({'id':value['id'],'result':params})
+    elif method=='native-runtime':
+        keys=('CODEX_CLI_PATH','CODEX_APP_RUNTIME_CLI_PATH','AIREMOTE_TEST_TOOL_ENV')
+        send({'id':value['id'],'result':{'pid':os.getpid(),'parent':os.getppid(),
+             'environment':{key:os.environ.get(key) for key in keys}}})
+    elif method=='native-quit':
+        sys.exit(0)
     elif value.get('id')=='native-approval': send({'method':'approval-observed','params':value})
 '''
 
@@ -71,13 +77,18 @@ class GoalProxyTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='arg-', dir='/tmp')
         self.root = Path(self.temp.name); self.root.chmod(0o700)
-        fake = self.root / 'fake'; fake.write_text('#!' + sys.executable + '\n' + FAKE); fake.chmod(0o700)
+        self.native = self.root / 'fake'
+        self.native.write_text('#!' + sys.executable + '\n' + FAKE)
+        self.native.chmod(0o700)
         info = self.root / 'Info.plist'; info.write_bytes(plistlib.dumps({'CFBundleShortVersionString': '26.1111.21308'}))
         self.token = secrets.token_urlsafe(32)
         config = self.root / 'config.json'
-        config.write_text(json.dumps({'token': self.token, 'executable': str(fake), 'bundleInfo': str(info), 'codexVersion': '99.0.0'})); config.chmod(0o600)
+        config.write_text(json.dumps({'token': self.token, 'executable': str(self.native), 'bundleInfo': str(info), 'codexVersion': '99.0.0'})); config.chmod(0o600)
+        launcher = str(config.with_name('codex'))
         self.process = subprocess.Popen([sys.executable, str(PROXY), '--config', str(config), '--', 'app-server'],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env={**os.environ, 'CODEX_CLI_PATH': launcher, 'CODEX_APP_RUNTIME_CLI_PATH': launcher,
+                 'AIREMOTE_TEST_TOOL_ENV': 'fixture'})
         self.output = queue.Queue()
         self.reader = threading.Thread(target=lambda: [self.output.put(json.loads(line)) for line in self.process.stdout], daemon=True)
         self.reader.start()
@@ -125,6 +136,29 @@ class GoalProxyTests(unittest.TestCase):
             self.client.owner(THREAD)
         self.initialize()
         self.assertEqual(self.client.request('thread/goal/get', {'threadId': THREAD}), {'goal': None})
+
+    def test_native_server_keeps_the_desktop_child_pid_and_uses_bundled_tool_paths(self):
+        self.initialize(notification=False)
+        self.send({'id': 100, 'method': 'native-runtime'})
+        observed = self.read()['result']
+        self.assertEqual(observed['pid'], self.process.pid)
+        self.assertEqual(observed['parent'], os.getpid())
+        self.assertEqual(observed['environment'], {
+            'CODEX_CLI_PATH': str(self.native),
+            'CODEX_APP_RUNTIME_CLI_PATH': str(self.native),
+            'AIREMOTE_TEST_TOOL_ENV': 'fixture',
+        })
+        registry, = self.root.glob('s*.json')
+        self.assertNotEqual(json.loads(registry.read_text())['pid'], self.process.pid)
+
+    def test_native_exit_closes_the_sidecar_with_desktop_input_still_open(self):
+        self.initialize(notification=False)
+        self.send({'method': 'native-quit'})
+        self.assertEqual(self.process.wait(timeout=3), 0)
+        self.reader.join(timeout=3)
+        self.assertFalse(self.reader.is_alive())
+        self.assertEqual(list(self.root.glob('s*.sock')), [])
+        self.assertEqual(list(self.root.glob('s*.json')), [])
 
     def test_desktop_one_phase_handshake_does_not_wait_for_sdk_notification(self):
         self.initialize(notification=False, request_id='__codex_initialize__')
