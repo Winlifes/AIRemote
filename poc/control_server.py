@@ -532,7 +532,8 @@ class ControlServer(ThreadingHTTPServer):
             raise ValueError("Use a random bearer token with at least 24 characters")
         self.controller = controller
         self.token = token
-        self.history = controller.history(next(iter(controller.initial_threads)))
+        initial_thread = next(iter(controller.initial_threads), None)
+        self.history = controller.history(initial_thread) if initial_thread is not None else None
         super().__init__(("127.0.0.1", port), ControlHandler)
 
 
@@ -571,7 +572,11 @@ class ControlHandler(ProbeHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         if path in {"/api/session", "/api/messages", "/api/artifacts"} or path.startswith("/api/artifacts/"):
-            return super().do_GET()
+            if self.server.history is not None:
+                return super().do_GET()
+            if self.authorized():
+                self.respond(404, {"error": "No default conversation is configured"})
+            return
         if not self.authorized():
             return
         controller = self.server.controller

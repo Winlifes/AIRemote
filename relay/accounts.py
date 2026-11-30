@@ -145,8 +145,8 @@ class Accounts:
 
     def register(self, code, password):
         code_hash = digest(token_value(code))
-        if not isinstance(password, str) or not 12 <= len(password) <= 1024:
-            raise ValueError('密码至少 12 个字符，最多 1024 个字符。')
+        if not isinstance(password, str) or not 6 <= len(password) <= 1024:
+            raise ValueError('密码至少 6 个字符，最多 1024 个字符。')
         with self.db() as db:
             if not db.execute('SELECT 1 FROM invitations WHERE code_hash=? AND expires>?', (code_hash, time.time())).fetchone():
                 raise ValueError('邀请码无效或已过期。')

@@ -140,10 +140,11 @@ jobs:
           cd dist
           sha256sum AIRemote-android.apk AIRemote-macos.zip AIRemote-windows.zip AIRemote-server.tar.gz ANDROID-SIGNING.txt > SHA256SUMS
           cat > release-notes.md <<'NOTES'
-          ## Mac 上的 Codex 浏览器控制
+          ## 外部 AI 新建 Codex 对话
 
-          - 修复通过 AIRemote 连接通道启动 Codex 时，浏览器工具因原生进程校验失败而无法连接的问题。
-          - 更新 Mac 版 AIRemote 后，点击「重启 Codex」加载修复。原对话续聊、指令队列和目标控制继续通过原桌面进程工作。
+          - 修复新配对的 Mac 没有预先指定旧对话时，连接器无法启动的问题。
+          - 外部程序查询授权目录后，中继会把新建请求发送到支持创建的在线设备。README 增加了提交、查询回执和读取新对话 ID 的步骤。
+          - 邀请注册现接受至少 6 个字符的密码。网页和手机 App 的注册提示已更新。
 
           ## 安装与升级
 

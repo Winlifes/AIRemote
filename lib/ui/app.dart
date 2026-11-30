@@ -348,7 +348,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ],
                     decoration: InputDecoration(
                       labelText: registering ? '设置密码' : '访问密码',
-                      helperText: registering ? '至少 12 个字符' : null,
+                      helperText: registering ? '至少 6 个字符' : null,
                     ),
                   ),
                   if (widget.state.error.isNotEmpty)

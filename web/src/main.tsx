@@ -78,7 +78,7 @@ function Login({ onLogin, initialRegistration }: { onLogin: (identity: RelaySess
       }}>
         {registering ? <label>邀请码<input value={code} onChange={e => setCode(e.target.value)} required autoComplete="off" autoCapitalize="none" spellCheck={false} /></label>
           : <label>账号<input autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} required /></label>}
-        <label>{registering ? '设置密码' : '访问密码'}<input type="password" autoComplete={registering ? 'new-password' : 'current-password'} minLength={registering ? 12 : undefined} maxLength={1024} value={password} onChange={e => setPassword(e.target.value)} required /></label>
+        <label>{registering ? '设置密码' : '访问密码'}<input type="password" autoComplete={registering ? 'new-password' : 'current-password'} minLength={registering ? 6 : undefined} maxLength={1024} value={password} onChange={e => setPassword(e.target.value)} required /></label>
         {error && <p role="alert" className="error-text">{error}</p>}<button className="primary full" disabled={busy}>{busy ? <LoaderCircle className="spin" size={18} /> : <ArrowUpRight size={18} />}{registering ? '创建账号' : '登录'}</button>
       </form>{!registering && <button className="account-login-switch" onClick={() => { setRegistering(true); setPassword(''); setError(''); }} disabled={busy}>使用邀请码</button>}
       {registering && <button className="account-login-switch" onClick={() => { setRegistering(false); setPassword(''); setError(''); }} disabled={busy}>已有账号，去登录</button>}

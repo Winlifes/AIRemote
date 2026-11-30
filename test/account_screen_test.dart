@@ -247,20 +247,21 @@ void main() {
       await loadApp(tester, state);
       await tester.tap(find.text('使用邀请码'));
       await tester.pumpAndSettle();
+      expect(find.text('至少 6 个字符'), findsOneWidget);
       await tester.enterText(
         find.widgetWithText(TextField, '邀请码'),
         ' test-invite-code ',
       );
       await tester.enterText(
         find.widgetWithText(TextField, '设置密码'),
-        'test-password-1234',
+        'test42',
       );
       await tester.tap(find.text('注册并登录'));
       await tester.pumpAndSettle();
       final registration = api.apiCalls.single;
       expect(registration.path, '/api/register');
       expect(registration.body['code'], 'test-invite-code');
-      expect(registration.body['password'], 'test-password-1234');
+      expect(registration.body['password'], 'test42');
       expect(state.authenticated, isTrue);
       expect(find.byTooltip('应用设置与更新'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());

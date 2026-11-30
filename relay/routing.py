@@ -290,9 +290,19 @@ class Router:
                     providers[item['id']] = {**preferred, 'features': sorted(set(previous.get('features', [])) | set(item.get('features', [])))}
             return {'providers': list(providers.values())}
         if local == '/capabilities':
-            first = values[0][1]
-            workspaces = list(dict.fromkeys(path for _, value in values for path in value.get('workspaces', [])))
-            return {**first, 'workspaces': workspaces}
+            workspaces, features = {}, {}
+            with self.db() as db:
+                for device, value in values:
+                    device_features = value.get('features', [])
+                    features.update(dict.fromkeys(device_features))
+                    can_create = 'create-thread' in device_features
+                    for path in value.get('workspaces', []):
+                        if not isinstance(path, str) or not (path.startswith('/') or PureWindowsPath(path).is_absolute()):
+                            continue
+                        workspaces[path] = None
+                        if can_create:
+                            self.record_alias(db, account, provider, 'workspace', device, path, path)
+            return {**values[0][1], 'workspaces': list(workspaces), 'features': list(features)}
         with self.db() as db:
             if local == '/projects':
                 projects, roots = {}, {}

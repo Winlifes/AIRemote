@@ -131,6 +131,37 @@ class MultiAccountTests(unittest.TestCase):
         self.answer(second, '/api/threads', {'result': {'threadId': THREAD}})
         self.assertEqual(self.call(new + '/result', headers=browser)[1]['result']['threadId'], by_name['second'])
 
+    def test_registration_accepts_a_six_character_password(self):
+        code = self.call('/api/admin/invitations', {'username': 'new-member'}, self.owner)[1]['code']
+        self.expect_status(400, '/api/register', {'code': code, 'password': 'short'})
+        _, result = self.call('/api/register', {'code': code, 'password': 'test42'})
+        self.assertEqual(result['username'], 'new-member')
+        _, signed_in = self.call('/api/login', {'username': 'new-member', 'password': 'test42'})
+        self.assertEqual(signed_in['username'], 'new-member')
+
+    def test_external_create_routes_after_reading_capabilities_without_loading_projects(self):
+        browser, _ = self.member('api-member')
+        read_only_id, read_only, _ = self.pair(browser, 'Read-only computer')
+        _, writable, _ = self.pair(browser, 'Codex Mac')
+        cwd = '/work/Shared'
+        listing = self.submit(browser, '/api/capabilities', 'capabilities-for-create')
+        self.answer(read_only, '/api/capabilities', {'workspaces': [cwd], 'features': ['projects']})
+        self.answer(writable, '/api/capabilities', {'workspaces': [cwd], 'features': ['projects', 'create-thread']})
+        capabilities = self.call(listing + '/result', headers=browser)[1]
+        self.assertEqual(capabilities['workspaces'], [cwd])
+        self.assertIn('create-thread', capabilities['features'])
+
+        body = {'cwd': cwd, 'title': 'New Codex chat', 'text': ''}
+        created = self.submit(browser, '/api/threads', 'external-create', body)
+        self.assertIsNone(self.server.device_store(read_only_id).claim())
+        request = self.answer(writable, '/api/threads', {
+            'requestStatus': 'applied', 'result': {'threadId': THREAD, 'isNewThread': True},
+        })
+        self.assertEqual(request['body'], body)
+        result = self.call(created + '/result', headers=browser)[1]
+        self.assertTrue(result['result']['isNewThread'])
+        self.assertEqual(self.submit(browser, '/api/threads', 'external-create', body), created)
+
     def test_members_read_only_own_data_and_admin_controls_enrollment(self):
         first, invitation = self.member('first-user')
         second, _ = self.member('second-user')

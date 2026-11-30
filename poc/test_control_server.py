@@ -145,6 +145,31 @@ class WriteSafetyTests(unittest.TestCase):
         self.assertEqual(result["workspaces"], [str(self.root.resolve())])
         self.assertIn("existing-thread-write", result["features"])
 
+    def test_discovery_connector_can_create_the_first_chat_without_a_default_thread(self):
+        self.controller.initial_threads.clear()
+        self.controller.discover_desktop_projects = True
+        with ControlServer(0, self.controller, self.token) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            self.base = f'http://127.0.0.1:{server.server_port}'
+            try:
+                self.assertEqual(self.request('GET', '/api/health')[0], 200)
+                for authenticated, expected in ((False, 401), (True, 404)):
+                    with self.assertRaises(HTTPError) as error:
+                        self.request('GET', '/api/session', authenticate=authenticated)
+                    self.assertEqual(error.exception.code, expected)
+                with patch.object(self.rpc, 'request', side_effect=[{'thread': {'id': OTHER}}, {}]) as request:
+                    payload = {'cwd': str(self.root), 'title': 'First chat', 'text': ''}
+                    _, created = self.request('POST', '/api/threads', payload)
+                    _, repeated = self.request('POST', '/api/threads', payload)
+                self.assertEqual(created['result']['threadId'], OTHER)
+                self.assertEqual(repeated['result']['threadId'], OTHER)
+                self.assertTrue(repeated['replayed'])
+                self.assertEqual(request.call_count, 2)
+            finally:
+                server.shutdown()
+                worker.join(timeout=3)
+
     def test_new_version_with_live_desktop_keeps_write_features(self):
         with patch('control_server.find_codex_installation', return_value=(None, {'CFBundleShortVersionString': 'future.version'}, None)):
             _, payload = self.request('GET', '/api/providers')
